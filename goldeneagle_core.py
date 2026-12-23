@@ -232,6 +232,20 @@ def _new_client():
     return c
 
 
+def _network_down(e):
+    """يتعرّف على فشل الوصول للخادم: بالنوع (WebExceptionStatus) أولًا، وبالنص كاحتياط."""
+    try:
+        from System.Net import WebExceptionStatus
+        st = getattr(e, "Status", None)
+        if st in (WebExceptionStatus.NameResolutionFailure, WebExceptionStatus.ProxyNameResolutionFailure,
+                  WebExceptionStatus.ConnectFailure, WebExceptionStatus.Timeout):
+            return True
+    except Exception:
+        pass
+    s = str(e).lower()
+    return ("could not be resolved" in s) or ("unable to connect" in s) or ("timed out" in s)
+
+
 def http_get(url):
     last = None
     for wait in (0, 2, 5):
@@ -244,6 +258,9 @@ def http_get(url):
             s = str(e)
             if "400" in s or "422" in s:
                 break
+    if _network_down(last):
+        raise ValueError(bi(u"Could not reach the server (no internet, VPN/proxy problem, or the server is busy). Check your connection and try again. [%s]" % msg(last),
+                            u"تعذّر الوصول إلى الخادم (لا إنترنت، أو مشكلة VPN/بروكسي، أو الخادم مشغول). تحقق من الاتصال وأعد المحاولة. [%s]" % msg(last)))
     raise last
 
 
@@ -635,7 +652,7 @@ def build_reports(loc, md, s, e, n_months, last_all, elev, T, Tmax, Tmin, RH, WS
     modes_en = {0: u"Standard period (WMO 1991-2020)", 1: u"General average (1981 to last complete month)", 2: u"Custom period"}
     modes_ar = {0: u"الفترة المعيارية (WMO 1991-2020)", 1: u"المتوسط العام (من 1981 لآخر شهر مكتمل)", 2: u"فترة مخصصة"}
     pv = [v for v in P if v is not None]
-    annual = fmt(sum(pv), 0)
+    annual = fmt(sum(pv), 0) if len(pv) == 12 else None
     ps = u"%04d-%02d" % s
     pe = u"%04d-%02d" % e
     last_s = last_all.isoformat()
@@ -648,7 +665,7 @@ def build_reports(loc, md, s, e, n_months, last_all, elev, T, Tmax, Tmin, RH, WS
           u"Period: %s to %s (%d months)" % (ps, pe, n_months),
           u"Last day loaded: %s" % last_s, u""]
     en += _table_en(T, Tmax, Tmin, RH, WS, GHI, DNI, DHI, P)
-    en += [u"", u"Annual precipitation (estimated): %s mm" % annual, u"",
+    en += [u"", (u"Annual precipitation (estimated): %s mm" % annual) if annual is not None else u"Annual precipitation: not shown (the period does not cover all 12 months)", u"",
            u"Weather cell (~0.5 x 0.625 deg): center (%.2f, %.3f)" % mc,
            u"Solar cell (~1 x 1 deg; width assumed): from (%d, %d) to (%d, %d)" % (sk[0], sk[1], sk[0] + 1, sk[1] + 1)]
     ar = [rtl(u"المنطقة / الإحداثيات: %s" % loc["name_ar"]),
@@ -659,7 +676,7 @@ def build_reports(loc, md, s, e, n_months, last_all, elev, T, Tmax, Tmin, RH, WS
           rtl(u"الفترة: من %s إلى %s (%s شهرًا)" % (ltr(ps), ltr(pe), ltr(u"%d" % n_months))),
           rtl(u"آخر يوم محمّل: %s" % ltr(last_s)), u""]
     ar += _table_ar(T, Tmax, Tmin, RH, WS, GHI, DNI, DHI, P)
-    ar += [u"", rtl(u"الهطول السنوي التقديري: %s ملم" % ltr(annual)), u"",
+    ar += [u"", rtl(u"الهطول السنوي التقديري: %s ملم" % ltr(annual)) if annual is not None else rtl(u"الهطول السنوي: غير معروض (الفترة لا تغطي الأشهر الـ12)"), u"",
            rtl(u"خلية الأرصاد (~0.5 x 0.625 درجة): مركزها %s" % ltr(u"(%.2f, %.3f)" % mc)),
            rtl(u"خلية الإشعاع (~1 x 1 درجة، العرض افتراض): من %s إلى %s" % (
                ltr(u"(%d, %d)" % (sk[0], sk[1])), ltr(u"(%d, %d)" % (sk[0] + 1, sk[1] + 1))))]
@@ -672,6 +689,10 @@ def build_reports(loc, md, s, e, n_months, last_all, elev, T, Tmax, Tmin, RH, WS
     if dropped:
         en.append(u"Note: the server rejected: %s" % u", ".join(dropped))
         ar.append(rtl(u"ملاحظة: رفض الخادم المتغيرات: %s" % ltr(u", ".join(dropped))))
+    gaps = [k for k, arr in ((u"GHI", GHI), (u"DNI", DNI), (u"DHI", DHI)) if all(v is None for v in arr)]
+    if gaps:
+        en.append(u"Note: NASA POWER returned no values for %s in this period." % u", ".join(gaps))
+        ar.append(rtl(u"ملاحظة: لم ترجع NASA POWER أي قيم لـ %s في هذه الفترة." % ltr(u", ".join(gaps))))
     en.append(u"")
     ar.append(u"")
     if md == 0:
